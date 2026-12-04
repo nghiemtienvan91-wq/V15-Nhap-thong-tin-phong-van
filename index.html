@@ -60,8 +60,6 @@ td { white-space:nowrap; }
                placeholder="Nhập 6 hoặc 12 số CCCD..."
                inputmode="numeric" autocomplete="off">
         <div id="searchHint" class="text-xs text-gray-500 mt-1">Có thể tra cứu bằng 6 số cuối hoặc nhập đủ 12 số CCCD.</div>
-        <button type="button" id="lookupGoogleToday" class="mt-2 px-3 py-2 rounded-md bg-white border border-blue-300 text-blue-800 text-sm font-semibold">Tra cứu CCCD đã quét hôm nay trên Google</button>
-        <div class="text-xs text-gray-500 mt-1">Chỉ tra cứu dữ liệu phát sinh từ 00:01 hôm nay; không lấy hồ sơ cũ của ngày trước.</div>
         <div id="qrBridgePanel" class="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -72,7 +70,7 @@ td { white-space:nowrap; }
               <button type="button" id="qrBridgeStop" class="px-3 py-2 rounded-md bg-white border border-gray-300 text-gray-700 text-sm">Tạm dừng nhận</button>
             </div>
           </div>
-          <div class="text-xs text-gray-500 mt-2">V15 chỉ nhận lượt quét từ 00:01 hôm nay (giờ Việt Nam). Chỉ chuyển sang người tiếp theo sau khi bạn bấm Thêm / Cập nhật ứng viên thành công.</div>
+          <div class="text-xs text-gray-500 mt-2">V15 tự nhận lần lượt các lượt quét. Chỉ chuyển sang người tiếp theo sau khi bạn bấm Thêm / Cập nhật ứng viên thành công.</div>
         </div>
       </div>
 
@@ -899,6 +897,9 @@ function downloadMasterExcel() {
 
 // ===== CẦU NỐI NHẬN 1 CCCD THEO YÊU CẦU NGƯỜI VẬN HÀNH =====
 const QR_BRIDGE_API = 'https://script.google.com/macros/s/AKfycbz6A9Alhjv6y33v5adnS6WCBxvCmqai_SMiYTEcAnbY5-eNmmIpFNXOi2s1V53Lywgw/exec';
+const QR_MACHINE_KEY='v15_qr_machine_id';
+let qrBridgeMachineId=localStorage.getItem(QR_MACHINE_KEY);
+if(!qrBridgeMachineId){qrBridgeMachineId='V15-'+(crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2));localStorage.setItem(QR_MACHINE_KEY,qrBridgeMachineId);}
 let qrBridgeLastEventId = '';
 let qrBridgeCurrentEventId = '';
 let qrBridgeBusy = false;
@@ -924,37 +925,6 @@ function qrBridgeCall(action, payload={}) {
     document.body.appendChild(script);
   });
 }
-async function lookupGoogleToday(){
-  const cccd=normalizeDigits(document.getElementById('inputCCCD').value);
-  if(!/^\d{12}$/.test(cccd)){
-    showMessage('Nhập đủ 12 số CCCD để tra cứu dữ liệu Google của hôm nay.','warning');
-    return;
-  }
-  const btn=document.getElementById('lookupGoogleToday');
-  btn.disabled=true;
-  try{
-    const result=await qrBridgeCall('lookupTodayV15',{cccd});
-    if(!result.found){
-      showMessage(result.message||'Không tìm thấy dữ liệu quét hôm nay trên Google.','warning');
-      return;
-    }
-    const p=result.parsed||{};
-    const set=(id,value)=>{const el=document.getElementById(id);if(el && value!==undefined && value!==null)el.value=String(value)};
-    set('inputCCCD',p.cccd);
-    set('inputHoTen',p.hoTen);
-    set('inputNgaySinh',p.ngaySinh);
-    set('inputGioiTinh',p.gioiTinh);
-    set('inputNgayCap',p.ngayCap);
-    currentSelectedCandidate=null;
-    updateAgeWarning();
-    showMessage('Đã lấy dữ liệu CCCD được quét hôm nay từ Google. Bạn có thể chỉnh sửa; hệ thống không tự kiểm tra nguồn hoặc tự lưu.','success');
-    setQrBridgeStatus('Đã tra cứu dữ liệu Google trong ngày. Kiểm tra nguồn và lưu theo quy trình V15.',qrBridgeActive);
-  }catch(err){
-    showMessage('Không tra cứu được Google: '+err.message,'error');
-  }finally{btn.disabled=false}
-}
-document.getElementById('lookupGoogleToday').addEventListener('click',lookupGoogleToday);
-
 function stopQrBridge(){
   qrBridgeActive=!qrBridgeActive;
   setQrBridgeStatus(qrBridgeActive?'Đang tự động nhận hàng đợi…':'Đã tạm dừng nhận CCCD.',qrBridgeActive);
@@ -963,7 +933,7 @@ async function pollQrBridge(){
   if(!qrBridgeActive || qrBridgeBusy || qrBridgeCurrentEventId)return;
   qrBridgeBusy=true;
   try{
-    const result=await qrBridgeCall('pollV15',{});
+    const result=await qrBridgeCall('claimNext',{machineId:qrBridgeMachineId});
     if(result&&result.pending&&result.eventId&&result.parsed){
       qrBridgeCurrentEventId=result.eventId;
       const p=result.parsed;
@@ -987,7 +957,7 @@ async function completeQrBridgeCurrent(){
   if(!qrBridgeCurrentEventId)return;
   const id=qrBridgeCurrentEventId;
   try{
-    await qrBridgeCall('completeV15',{eventId:id});
+    await qrBridgeCall('complete',{eventId:id,machineId:qrBridgeMachineId});
     qrBridgeLastEventId=id;
     qrBridgeCurrentEventId='';
     setQrBridgeStatus('Đã lưu ứng viên. Đang tiếp tục nhận lượt quét tiếp theo…',true);

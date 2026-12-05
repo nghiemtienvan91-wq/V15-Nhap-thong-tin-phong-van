@@ -64,7 +64,7 @@ td { white-space:nowrap; }
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="font-semibold text-sm text-blue-900">Nhận CCCD từ điện thoại</div>
-              <div id="qrBridgeStatus" class="text-xs text-blue-700 mt-1">Chưa bật chế độ chờ.</div>
+              <div id="qrBridgeStatus" class="text-xs text-blue-700 mt-1">Đang khởi động nhận CCCD tự động...</div>
             </div>
             <div class="flex gap-2">
               <button type="button" id="qrBridgeStop" class="px-3 py-2 rounded-md bg-white border border-gray-300 text-gray-700 text-sm">Tạm dừng nhận</button>
@@ -938,7 +938,7 @@ async function pollQrBridge(){
       qrBridgeCurrentEventId=result.eventId;
       const p=result.parsed;
       const set=(id,value)=>{const el=document.getElementById(id);if(el && value!==undefined && value!==null)el.value=String(value)};
-      set('inputCCCD',p.cccd);
+      set('inputCCCD',String(p.cccd||'').replace(/\\D/g,'').padStart(12,'0'));
       set('inputHoTen',p.hoTen);
       set('inputNgaySinh',p.ngaySinh);
       set('inputGioiTinh',p.gioiTinh);
@@ -947,10 +947,12 @@ async function pollQrBridge(){
       setQrBridgeStatus('Đã nhận dữ liệu QR từ '+(result.deviceTag||'điện thoại')+'. Kiểm tra nguồn, chỉnh sửa nếu cần rồi bấm Thêm / Cập nhật ứng viên.',true);
       const c=document.getElementById('inputCCCD');
       c.focus(); c.scrollIntoView({behavior:'smooth',block:'center'});
+    } else if (!qrBridgeCurrentEventId) {
+      setQrBridgeStatus('Đang chờ CCCD từ điện thoại. Hệ thống tự kiểm tra mỗi 3 giây.',true);
     }
   }catch(err){
     console.warn('QR bridge:',err.message);
-    setQrBridgeStatus('Lỗi kết nối tạm thời; hệ thống sẽ thử lại.',true);
+    setQrBridgeStatus('Lỗi kết nối V15 ↔ Google Sheets: '+(err.message||'lỗi không xác định')+'. Hệ thống sẽ thử lại.',false);
   }finally{qrBridgeBusy=false}
 }
 async function completeQrBridgeCurrent(){
@@ -968,8 +970,19 @@ async function completeQrBridgeCurrent(){
   }
 }
 document.getElementById('qrBridgeStop').addEventListener('click',stopQrBridge);
-qrBridgeTimer=setInterval(pollQrBridge,3000);
-pollQrBridge();
+setQrBridgeStatus('Đang kiểm tra kết nối Google Sheets...',true);
+qrBridgeCall('info').then(info=>{
+  if(!info || info.ok!==true || !info.bridgeReady){
+    setQrBridgeStatus('Chưa kết nối hàng đợi Google Sheets. Kiểm tra Apps Script deployment và DB_SPREADSHEET_ID.',false);
+    return;
+  }
+  setQrBridgeStatus('Đã kết nối Google Sheets (API '+(info.version||'')+'). Đang tự động chờ CCCD...',true);
+  qrBridgeTimer=setInterval(pollQrBridge,3000);
+  pollQrBridge();
+}).catch(err=>{
+  setQrBridgeStatus('Không kết nối được Google Sheets: '+(err.message||'lỗi mạng')+'. Kiểm tra URL Apps Script/deployment.',false);
+  console.error('QR bridge info:',err);
+});
 // ===== HẾT KẾT NỐI QR =====
 
 

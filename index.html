@@ -948,7 +948,7 @@ async function pollQrBridge(){
       const c=document.getElementById('inputCCCD');
       c.focus(); c.scrollIntoView({behavior:'smooth',block:'center'});
     } else if (!qrBridgeCurrentEventId) {
-      setQrBridgeStatus('Đang chờ CCCD từ điện thoại. Hệ thống tự kiểm tra mỗi 3 giây.',true);
+      setQrBridgeStatus('Đã kết nối Google Sheets. Hiện không có lượt PENDING trong V15_QUEUE_V3; hệ thống tự kiểm tra mỗi 3 giây.',true);
     }
   }catch(err){
     console.warn('QR bridge:',err.message);
@@ -976,7 +976,9 @@ qrBridgeCall('info').then(info=>{
     setQrBridgeStatus('Chưa kết nối hàng đợi Google Sheets. Kiểm tra Apps Script deployment và DB_SPREADSHEET_ID.',false);
     return;
   }
-  setQrBridgeStatus('Đã kết nối Google Sheets (API '+(info.version||'')+'). Đang tự động chờ CCCD...',true);
+  const counts=info.queueCounts||{};
+  const pending=Number(counts.PENDING||0), processing=Number(counts.PROCESSING||0);
+  setQrBridgeStatus('Đã kết nối đúng Google Sheets ...'+(info.spreadsheetIdSuffix||'')+' (API '+(info.version||'')+'). Hàng đợi '+(info.queueSheet||'')+': '+pending+' chờ, '+processing+' đang được máy V15 giữ. Đang tự động nhận CCCD...',true);
   qrBridgeTimer=setInterval(pollQrBridge,3000);
   pollQrBridge();
 }).catch(err=>{

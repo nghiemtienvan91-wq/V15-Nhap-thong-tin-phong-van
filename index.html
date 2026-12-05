@@ -932,28 +932,50 @@ function stopQrBridge(){
 async function pollQrBridge(){
   if(!qrBridgeActive || qrBridgeBusy || qrBridgeCurrentEventId)return;
   qrBridgeBusy=true;
+  let claimedEventId='';
   try{
     const result=await qrBridgeCall('claimNext',{machineId:qrBridgeMachineId});
     if(result&&result.pending&&result.eventId&&result.parsed){
-      qrBridgeCurrentEventId=result.eventId;
+      claimedEventId=result.eventId;
       const p=result.parsed;
-      const set=(id,value)=>{const el=document.getElementById(id);if(el && value!==undefined && value!==null)el.value=String(value)};
-      set('inputCCCD',String(p.cccd||'').replace(/\\D/g,'').padStart(12,'0'));
+      const c=document.getElementById('inputCCCD');
+      const normalizedCCCD=String(p.cccd||'').replace(/\D/g,'').padStart(12,'0');
+      if(!/^\d{12}$/.test(normalizedCCCD))throw new Error('CCCD trong hàng đợi không đủ 12 chữ số.');
+
+      // Tìm ứng viên cũ trong V15 trước, sau đó điền lại thông tin QR mới nhất.
+      c.value=normalizedCCCD;
+      c.dispatchEvent(new Event('input',{bubbles:true}));
+
+      const set=(id,value)=>{
+        const el=document.getElementById(id);
+        if(el && value!==undefined && value!==null){
+          el.value=String(value);
+          el.dispatchEvent(new Event('input',{bubbles:true}));
+          el.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+      };
       set('inputHoTen',p.hoTen);
       set('inputNgaySinh',p.ngaySinh);
       set('inputGioiTinh',p.gioiTinh);
       set('inputNgayCap',p.ngayCap);
-      // Không khóa trường: nhân viên được phép sửa dữ liệu QR trước khi lưu.
-      setQrBridgeStatus('Đã nhận dữ liệu QR từ '+(result.deviceTag||'điện thoại')+'. Kiểm tra nguồn, chỉnh sửa nếu cần rồi bấm Thêm / Cập nhật ứng viên.',true);
-      const c=document.getElementById('inputCCCD');
-      c.focus(); c.scrollIntoView({behavior:'smooth',block:'center'});
-    } else if (!qrBridgeCurrentEventId) {
+
+      qrBridgeCurrentEventId=claimedEventId;
+      setQrBridgeStatus('Đã nhận CCCD '+normalizedCCCD+' từ '+(result.deviceTag||'điện thoại')+'. Kiểm tra thông tin rồi bấm Thêm / Cập nhật ứng viên.',true);
+      c.focus();
+      c.scrollIntoView({behavior:'smooth',block:'center'});
+    }else{
       setQrBridgeStatus('Đã kết nối Google Sheets. Hiện không có lượt PENDING trong V15_QUEUE_V3; hệ thống tự kiểm tra mỗi 3 giây.',true);
     }
   }catch(err){
+    if(claimedEventId){
+      try{await qrBridgeCall('release',{eventId:claimedEventId,machineId:qrBridgeMachineId});}
+      catch(releaseErr){console.error('Không thể trả lượt queue về PENDING:',releaseErr);}
+    }
     console.warn('QR bridge:',err.message);
-    setQrBridgeStatus('Lỗi kết nối V15 ↔ Google Sheets: '+(err.message||'lỗi không xác định')+'. Hệ thống sẽ thử lại.',false);
-  }finally{qrBridgeBusy=false}
+    setQrBridgeStatus('Không nhận được CCCD vào biểu mẫu V15: '+(err.message||'lỗi không xác định')+'. Hệ thống sẽ thử lại.',true);
+  }finally{
+    qrBridgeBusy=false;
+  }
 }
 async function completeQrBridgeCurrent(){
   if(!qrBridgeCurrentEventId)return;

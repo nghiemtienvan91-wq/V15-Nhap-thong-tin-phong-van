@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hệ Thống Tra Cứu Ứng Viên - Tối Giản</title>
+<title>Hệ Thống Tra Cứu Ứng Viên - V15.1</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -70,14 +70,14 @@ td { white-space:nowrap; }
               <button type="button" id="qrBridgeStop" class="px-3 py-2 rounded-md bg-white border border-gray-300 text-gray-700 text-sm">Tạm dừng nhận</button>
             </div>
           </div>
-          <div class="text-xs text-gray-500 mt-2">V15 tự nhận lần lượt các lượt quét. Chỉ chuyển sang người tiếp theo sau khi bạn bấm Thêm / Cập nhật ứng viên thành công.</div>
+          <div class="text-xs text-gray-500 mt-2">V15 tự nhận lần lượt các lượt quét. Chỉ chuyển sang người tiếp theo sau khi bạn bấm Thêm / Cập nhật ứng viên thành công.</div><div class="mt-2 text-xs text-blue-900 rounded-md bg-white border border-blue-200 p-2"><div class="font-semibold mb-1">Chế độ xử lý lượt quét</div><label class="flex items-start gap-2"><input type="radio" name="v15Mode" id="modeManual" value="manual" class="mt-0.5"><span><b>THỦ CÔNG</b>: V15 điền sẵn thông tin và kênh đã đối chiếu, bạn kiểm tra rồi bấm Thêm / Cập nhật ứng viên.</span></label><label class="flex items-start gap-2 mt-1"><input type="radio" name="v15Mode" id="modeAuto" value="auto" class="mt-0.5"><span><b>TỰ ĐỘNG</b>: đủ họ tên, ngày sinh và đủ 18 tuổi thì tự đối chiếu kênh (file nguồn ↔ scanner) và ghi ngay. Hai kênh lệch → ghi CHỜ XÁC NHẬN. Trường hợp thiếu dữ liệu/dưới 18 tuổi vẫn dừng để xử lý tay.</span></label></div><button type="button" id="qrBridgeSkip" class="mt-2 px-3 py-2 rounded-md bg-white border border-gray-300 text-gray-700 text-sm">Bỏ qua lượt này</button>
         </div>
       </div>
 
       <div>
         <label class="label">Kênh tuyển dụng</label>
-        <select id="selectChannel" class="input">
-          <option>Chờ xác nhận</option>
+        <select id="selectChannel" class="input"> 
+          <option>CHỜ XÁC NHẬN</option>
           <option>ZM</option>
           <option>WEVN</option>
           <option>SUCCESS</option>
@@ -85,9 +85,10 @@ td { white-space:nowrap; }
           <option>GTV</option>
           <option>QM</option>
           <option>DM</option>
-          <option>Tự ứng tuyển</option>
-          <option>Giới thiệu nội bộ</option>
+          <option>TỰ ỨNG TUYỂN</option>
+          <option>GIỚI THIỆU NỘI BỘ</option>
         </select>
+        <div id="channelCheck" class="hidden mt-2 text-xs rounded-md px-2 py-1 border"></div>
       </div>
 
       <div>
@@ -182,6 +183,8 @@ td { white-space:nowrap; }
             <th class="text-left p-3">Ngày cấp</th>
             <th class="text-left p-3">Hết hạn CCCD</th>
             <th class="text-left p-3">Kênh TD</th>
+            <th class="text-left p-3">Nguồn scanner</th>
+            <th class="text-left p-3">Đối chiếu kênh</th>
           </tr>
         </thead>
         <tbody id="resultBody"></tbody>
@@ -197,6 +200,7 @@ const SESSION_KEY = 'session_results_v15';
 let rawDataList = JSON.parse(localStorage.getItem(MASTER_KEY) || '[]');
 let sessionResults = JSON.parse(localStorage.getItem(SESSION_KEY) || '[]');
 let currentSelectedCandidate = null;
+let currentReconcile = null; // kết quả đối chiếu kênh của lượt quét hiện tại
 
 document.getElementById('inputNgayPV').value = getCurrentSystemDate();
 
@@ -204,24 +208,31 @@ function normalizeText(v) {
   return String(v ?? '').trim();
 }
 
-function normalizeChannelName(value) {
-  const original = normalizeText(value);
-  if (!original) return 'Chờ xác nhận';
-  const key = original.normalize('NFD')
-    .replace(/[\\u0300-\\u036f]/g, '')
+const CHANNEL_PENDING = 'CHỜ XÁC NHẬN';
+
+// Khoá so sánh không dấu, không phân biệt hoa/thường.
+function channelKey(v) {
+  return String(v ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[đĐ]/g, 'd')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\\s+/g, ' ');
+    .trim();
+}
+
+// Tên kênh chuẩn: luôn VIẾT HOA toàn bộ để thống nhất khi bổ sung nhà cung ứng mới.
+function normalizeChannelName(value) {
+  const original = normalizeText(value);
+  if (!original) return CHANNEL_PENDING;
+  const key = channelKey(original);
+  if (!key) return CHANNEL_PENDING;
   const aliases = {
-    'cho xac nhan': 'Chờ xác nhận', 'file nguon excel': 'Chờ xác nhận',
-    'file excel': 'Chờ xác nhận', 'zm': 'ZM', 'wevn': 'WEVN',
-    'success': 'SUCCESS', 'vt': 'VT', 'gtv': 'GTV', 'qm': 'QM',
-    'dm': 'DM', 'tu ung tuyen': 'Tự ứng tuyển',
-    'gioi thieu noi bo': 'Giới thiệu nội bộ'
+    'cho xac nhan': CHANNEL_PENDING, 'file nguon excel': CHANNEL_PENDING, 'file excel': CHANNEL_PENDING,
+    'tu ung tuyen': 'TỰ ỨNG TUYỂN', 'gioi thieu noi bo': 'GIỚI THIỆU NỘI BỘ'
   };
-  return aliases[key] || original;
+  if (aliases[key]) return aliases[key];
+  return original.replace(/\s+/g, ' ').toUpperCase();
 }
 
 function normalizeDigits(v) {
@@ -232,8 +243,10 @@ function normalizeDigits(v) {
 let channelDataMigrated = false;
 rawDataList = rawDataList.map(item => {
   const channel = normalizeChannelName(item.kenhTuyenDung);
-  if (channel !== item.kenhTuyenDung) channelDataMigrated = true;
-  return { ...item, kenhTuyenDung: channel };
+  const orig = item.kenhNguon === undefined ? item.kenhTuyenDung : item.kenhNguon;
+  const origN = normalizeChannelName(orig);
+  if (channel !== item.kenhTuyenDung || origN !== item.kenhNguon) channelDataMigrated = true;
+  return { ...item, kenhTuyenDung: channel, kenhNguon: origN };
 });
 sessionResults = sessionResults.map(item => {
   const channel = normalizeChannelName(item.kenhTuyenDung);
@@ -480,8 +493,8 @@ function hideDuplicateBox() {
 function handleChannelChange() {
   const channel = normalizeChannelName(document.getElementById('selectChannel').value);
   const name = document.getElementById('inputHoTen');
-  const sourceMode = channel === 'Chờ xác nhận';
-  name.readOnly = sourceMode && !!rawDataList.length;
+  const sourceMode = channel === CHANNEL_PENDING;
+  name.readOnly = sourceMode && !!rawDataList.length && !currentReconcile;
   if (!sourceMode) name.readOnly = false;
 }
 
@@ -513,11 +526,14 @@ function loadExcelFile() {
         const cccdFull = /^\d{12}$/.test(cccdRaw) ? cccdRaw : '';
         const key6 = cccdFull ? cccdFull.slice(-6) : cccdRaw.slice(-6);
 
+        const kenhFile = normalizeChannelName(getVal(['Kênh tuyển dụng','Kenh tuyen dung','Kênh TD','Kenh TD','Kênh','Nguồn','Nhà cung ứng','Nha cung ung','Nguồn tuyển dụng']));
+
         return {
           hoTen,
           cccdFull,
           key6,
-          kenhTuyenDung: normalizeChannelName(getVal(['Kênh tuyển dụng','Kenh tuyen dung','Kênh TD','Kenh TD','Kênh','Nguồn','Nhà cung ứng','Nha cung ung','Nguồn tuyển dụng'])),
+          kenhNguon: kenhFile,
+          kenhTuyenDung: kenhFile,
           ngaySinh: formatExcelDate(getVal(['Ngày sinh','Ngay sinh'])),
           gioiTinh: normalizeText(getVal(['Giới tính','Gioi tinh'])),
           ngayCap: formatExcelDate(getVal(['Ngày cấp','Ngày cấp CCCD','Ngay cap']))
@@ -568,7 +584,7 @@ function fillCandidateData(cand, inputVal='') {
     select.appendChild(newOpt);
     select.value = channel;
   } else {
-    select.value = 'Chờ xác nhận';
+    select.value = CHANNEL_PENDING;
   }
 
   document.getElementById('inputCCCD').value = normalizeDigits(inputVal);
@@ -600,7 +616,8 @@ function searchCandidate() {
   if (val.length === 12) {
     matched = rawDataList.filter(item => item.cccdFull === val);
     if (matched.length === 0) {
-      matched = rawDataList.filter(item => item.key6 === val.slice(-6));
+      // Chỉ chấp nhận dòng nguồn chưa có CCCD đủ 12 số; nếu đã có 12 số khác thì là người khác trùng 6 số cuối.
+      matched = rawDataList.filter(item => !item.cccdFull && item.key6 === val.slice(-6));
     }
   } else {
     matched = rawDataList.filter(item => item.key6 === val);
@@ -635,6 +652,84 @@ function selectDuplicateCandidate() {
   fillCandidateData(found, searchVal);
   hideDuplicateBox();
   showMessage('Đã chọn ứng viên.', 'success');
+}
+
+// ===== ĐỐI CHIẾU KÊNH TUYỂN DỤNG: file nguồn phỏng vấn (v15) ↔ nguồn chọn trên scanner =====
+function nameKey(v) { return channelKey(v); }
+
+function getFileChannel(cand) {
+  const v = (cand && cand.kenhNguon !== undefined) ? cand.kenhNguon : (cand && cand.kenhTuyenDung);
+  return normalizeChannelName(v);
+}
+
+// Luồng 1: tìm người trong file nguồn theo số CCCD (đối chiếu thêm họ tên) và lấy kênh của file.
+// Luồng 2: nguồn do scanner gửi sang. Đồng nhất → dùng luôn; không đồng nhất/thiếu → CHỜ XÁC NHẬN.
+function reconcileChannel(cccd, qrName, scannerSource) {
+  const scanner = normalizeText(scannerSource) ? normalizeChannelName(scannerSource) : '';
+  const scannerDefined = !!scanner && scanner !== CHANNEL_PENDING;
+  const qn = nameKey(qrName);
+
+  let cand = null, nameConflict = null;
+  const exact = rawDataList.filter(x => x.cccdFull === cccd);
+  if (exact.length) {
+    const same = exact.filter(x => !qn || !x.hoTen || nameKey(x.hoTen) === qn);
+    if (same.length === 1) cand = same[0];
+    else if (same.length > 1) cand = same.find(x => qn && nameKey(x.hoTen) === qn) || null;
+    else nameConflict = exact[0];
+  } else {
+    const k6 = rawDataList.filter(x => !x.cccdFull && x.key6 === cccd.slice(-6) && qn && nameKey(x.hoTen) === qn);
+    if (k6.length === 1) cand = k6[0];
+  }
+
+  const fileCh = cand ? getFileChannel(cand) : '';
+  const fileDefined = !!fileCh && fileCh !== CHANNEL_PENDING;
+
+  if (fileDefined && scannerDefined && channelKey(fileCh) === channelKey(scanner)) {
+    return { cccd, channel: fileCh, status: 'MATCH', label: 'KHỚP: ' + fileCh, fileChannel: fileCh, scannerChannel: scanner, cand, nameConflict: false };
+  }
+
+  let label;
+  if (nameConflict) label = 'LỆCH HỌ TÊN: FILE="' + nameConflict.hoTen + '" ≠ QR="' + qrName + '"';
+  else if (!cand) label = 'KHÔNG CÓ TRONG FILE NGUỒN · SCANNER=' + (scannerDefined ? scanner : '—');
+  else if (!fileDefined) label = 'FILE NGUỒN CHƯA CÓ KÊNH · SCANNER=' + (scannerDefined ? scanner : '—');
+  else if (!scannerDefined) label = 'SCANNER CHƯA CHỌN NGUỒN · FILE=' + fileCh;
+  else label = 'LỆCH: FILE=' + fileCh + ' ≠ SCANNER=' + scanner;
+
+  const nothing = !fileDefined && !scannerDefined && !nameConflict;
+  return { cccd, channel: CHANNEL_PENDING, status: nothing ? 'PENDING' : 'MISMATCH', label, fileChannel: fileDefined ? fileCh : '', scannerChannel: scanner, cand: nameConflict ? null : cand, nameConflict: !!nameConflict };
+}
+
+function showChannelCheck(rc) {
+  const el = document.getElementById('channelCheck');
+  if (!el) return;
+  if (!rc) { el.className = 'hidden mt-2 text-xs rounded-md px-2 py-1 border'; el.textContent = ''; return; }
+  const cls = {
+    MATCH: 'bg-emerald-50 border-emerald-300 text-emerald-800',
+    MISMATCH: 'bg-amber-50 border-amber-300 text-amber-800',
+    PENDING: 'bg-gray-50 border-gray-300 text-gray-700'
+  }[rc.status] || '';
+  el.className = 'mt-2 text-xs rounded-md px-2 py-1 border ' + cls;
+  el.textContent = 'Đối chiếu kênh · ' + rc.label + ' → ' + rc.channel;
+}
+
+function applyReconcile(rc) {
+  currentReconcile = rc;
+  currentSelectedCandidate = rc.cand || null;
+  hideDuplicateBox();
+  const select = document.getElementById('selectChannel');
+  if (!Array.from(select.options).some(o => o.value === rc.channel)) {
+    const opt = document.createElement('option');
+    opt.value = rc.channel; opt.textContent = rc.channel;
+    select.appendChild(opt);
+  }
+  select.value = rc.channel;
+  handleChannelChange();
+  showChannelCheck(rc);
+}
+
+function getMode() {
+  const a = document.getElementById('modeAuto');
+  return a && a.checked ? 'auto' : 'manual';
 }
 
 function saveAndAddCandidate() {
@@ -680,13 +775,19 @@ function saveAndAddCandidate() {
 
   if (cccdInput.length === 12) {
     const exact = rawDataList.find(x => x.cccdFull === cccdInput);
-    if (exact) {
+    // Họ tên QR lệch hẳn họ tên trong file nguồn: không ghi đè dòng nguồn gốc, tạo dòng mới.
+    const keepSourceRow = currentReconcile && currentReconcile.cccd === cccdInput && currentReconcile.nameConflict;
+    if (exact && !keepSourceRow) {
       displayCccd = exact.cccdFull;
       currentSelectedCandidate = exact;
     }
   }
 
   const expiry = calculateCCCDExpiry(ngaySinh);
+
+  const rcInfo = (currentReconcile && currentReconcile.cccd === displayCccd) ? currentReconcile : null;
+  let doiChieu = rcInfo ? rcInfo.label : '';
+  if (rcInfo && channel !== rcInfo.channel) doiChieu += ' | CHỈNH TAY → ' + channel;
 
   const candidate = {
     hoTen,
@@ -697,7 +798,9 @@ function saveAndAddCandidate() {
     ngaySinh,
     gioiTinh,
     ngayCap,
-    hetHanCCCD: expiry
+    hetHanCCCD: expiry,
+    nguonScanner: rcInfo ? (rcInfo.scannerChannel || '') : '',
+    doiChieuKenh: doiChieu
   };
 
   if (currentSelectedCandidate) {
@@ -724,17 +827,20 @@ function saveAndAddCandidate() {
 
   renderTable();
   resetForm();
-  showMessage('Đã thêm/cập nhật ứng viên thành công.', 'success');
+  showMessage('Đã thêm/cập nhật ứng viên thành công · Kênh: ' + channel + (doiChieu ? ' (' + doiChieu + ')' : ''), 'success');
   completeQrBridgeCurrent();
 }
 
 function resetForm() {
+  ngayPVTouched = false;
   document.getElementById('inputCCCD').value = '';
   document.getElementById('inputHoTen').value = '';
   document.getElementById('inputNgaySinh').value = '';
   document.getElementById('inputGioiTinh').value = '';
   document.getElementById('inputNgayCap').value = '';
-  document.getElementById('selectChannel').value = 'Chờ xác nhận';
+  document.getElementById('selectChannel').value = CHANNEL_PENDING;
+  currentReconcile = null;
+  showChannelCheck(null);
   document.getElementById('inputNgayPV').value = getCurrentSystemDate();
   currentSelectedCandidate = null;
   hideDuplicateBox();
@@ -765,7 +871,7 @@ function getInterviewChannelSummary() {
     row.tong++;
   });
 
-  const preferredOrder = ['Chờ xác nhận', 'ZM', 'WEVN', 'SUCCESS', 'VT', 'GTV', 'QM', 'DM', 'Tự ứng tuyển', 'Giới thiệu nội bộ'];
+  const preferredOrder = [CHANNEL_PENDING, 'ZM', 'WEVN', 'SUCCESS', 'VT', 'GTV', 'QM', 'DM', 'TỰ ỨNG TUYỂN', 'GIỚI THIỆU NỘI BỘ'];
   return Array.from(summary.values()).sort((a, b) => {
     const ai = preferredOrder.indexOf(a.kenhTuyenDung);
     const bi = preferredOrder.indexOf(b.kenhTuyenDung);
@@ -828,7 +934,9 @@ function renderTable() {
       <td class="p-3">${escapeHtml(item.gioiTinh)}</td>
       <td class="p-3">${escapeHtml(item.ngayCap)}</td>
       <td class="p-3">${escapeHtml(item.hetHanCCCD)}</td>
-      <td class="p-3">${escapeHtml(item.kenhTuyenDung)}</td>
+      <td class="p-3 font-medium">${escapeHtml(item.kenhTuyenDung)}</td>
+      <td class="p-3">${escapeHtml(item.nguonScanner || '')}</td>
+      <td class="p-3">${escapeHtml(item.doiChieuKenh || '')}</td>
     </tr>
   `).join('');
 
@@ -858,7 +966,9 @@ function downloadMasterExcel() {
     'Giới tính': item.gioiTinh,
     'Ngày cấp CCCD': item.ngayCap,
     'Hết hạn CCCD': item.hetHanCCCD,
-    'Kênh tuyển dụng': item.kenhTuyenDung
+    'Kênh tuyển dụng': item.kenhTuyenDung,
+    'Nguồn scanner': item.nguonScanner || '',
+    'Đối chiếu kênh': item.doiChieuKenh || ''
   }));
 
   const ws = XLSX.utils.json_to_sheet(exportData);
@@ -929,12 +1039,28 @@ function stopQrBridge(){
   qrBridgeActive=!qrBridgeActive;
   setQrBridgeStatus(qrBridgeActive?'Đang tự động nhận hàng đợi…':'Đã tạm dừng nhận CCCD.',qrBridgeActive);
 }
-async function pollQrBridge(){
+let ngayPVTouched=false;
+document.getElementById('inputNgayPV').addEventListener('input',e=>{if(e.isTrusted)ngayPVTouched=true});
+function autoCommitIfSafe(cccd){
+  if(getMode()!=='auto')return false;
+  if(!document.getElementById('inputHoTen').value.trim()||!document.getElementById('inputNgaySinh').value){setQrBridgeStatus('CCCD '+cccd+': thiếu họ tên hoặc ngày sinh → cần xử lý tay.',true);return false}
+  if(!ngayPVTouched)document.getElementById('inputNgayPV').value=getCurrentSystemDate();
+  const st=updateAgeWarning();
+  if(!st||!st.valid||st.blocked){setQrBridgeStatus('CCCD '+cccd+': không đủ điều kiện tự ghi (tuổi/ngày tháng). Xem cảnh báo đỏ; bấm "Bỏ qua lượt này" nếu không nhận.',true);return false}
+  saveAndAddCandidate();return true}
+async function skipQrBridgeCurrent(){
+  if(!qrBridgeCurrentEventId){setQrBridgeStatus('Hiện không có lượt nào đang giữ.',true);return}
+  if(!confirm('Bỏ qua lượt CCCD này? Lượt sẽ được đánh dấu đã xử lý và KHÔNG ghi vào danh sách phỏng vấn.'))return;
+  const id=qrBridgeCurrentEventId;
+  try{await qrBridgeCall('complete',{eventId:id,machineId:qrBridgeMachineId});qrBridgeCurrentEventId='';resetForm();showMessage('Đã bỏ qua lượt CCCD.','info');setQrBridgeStatus('Đã bỏ qua lượt. Đang nhận lượt tiếp theo…',true);setTimeout(pollQrBridge,250)}
+  catch(err){setQrBridgeStatus('Chưa bỏ qua được lượt: '+(err.message||'lỗi mạng'),true)}}
+async function pollQrBridge(prefetched){
   if(!qrBridgeActive || qrBridgeBusy || qrBridgeCurrentEventId)return;
   qrBridgeBusy=true;
   let claimedEventId='';
   try{
-    const result=await qrBridgeCall('claimNext',{machineId:qrBridgeMachineId});
+    const usePre=prefetched&&typeof prefetched==='object'&&Object.prototype.hasOwnProperty.call(prefetched,'pending');
+    const result=usePre?prefetched:await qrBridgeCall('claimNext',{machineId:qrBridgeMachineId});
     if(result&&result.pending&&result.eventId&&result.parsed){
       claimedEventId=result.eventId;
       const p=result.parsed;
@@ -959,12 +1085,16 @@ async function pollQrBridge(){
       set('inputGioiTinh',p.gioiTinh);
       set('inputNgayCap',p.ngayCap);
 
+      // Đối chiếu kênh: file nguồn phỏng vấn ↔ nguồn chọn trên scanner (theo số CCCD, kiểm tra thêm họ tên).
+      applyReconcile(reconcileChannel(normalizedCCCD,p.hoTen,result.nguon||''));
+
       qrBridgeCurrentEventId=claimedEventId;
-      setQrBridgeStatus('Đã nhận CCCD '+normalizedCCCD+' từ '+(result.deviceTag||'điện thoại')+'. Kiểm tra thông tin rồi bấm Thêm / Cập nhật ứng viên.',true);
+      setQrBridgeStatus('Đã nhận CCCD '+normalizedCCCD+' từ '+(result.deviceTag||'điện thoại')+(getMode()==='auto'?'. Chế độ TỰ ĐỘNG đang xử lý…':'. Kiểm tra thông tin rồi bấm Thêm / Cập nhật ứng viên.'),true);
       c.focus();
       c.scrollIntoView({behavior:'smooth',block:'center'});
+      autoCommitIfSafe(normalizedCCCD);
     }else{
-      setQrBridgeStatus('Đã kết nối Google Sheets. Hiện không có lượt PENDING trong V15_QUEUE_V3; hệ thống tự kiểm tra mỗi 3 giây.',true);
+      setQrBridgeStatus('Đã kết nối Google Sheets. Hiện không có lượt PENDING trong V15_QUEUE_V3; hệ thống tự kiểm tra mỗi 1,5 giây.',true);
     }
   }catch(err){
     if(claimedEventId){
@@ -981,17 +1111,36 @@ async function completeQrBridgeCurrent(){
   if(!qrBridgeCurrentEventId)return;
   const id=qrBridgeCurrentEventId;
   try{
-    await qrBridgeCall('complete',{eventId:id,machineId:qrBridgeMachineId});
+    let next=null;
+    try{next=await qrBridgeCall('completeAndClaim',{eventId:id,machineId:qrBridgeMachineId})}
+    catch(e){
+      // Apps Script bản cũ chưa có completeAndClaim → dùng cách cũ (2 lượt gọi).
+      if(/không hợp lệ/i.test(String(e&&e.message||'')))await qrBridgeCall('complete',{eventId:id,machineId:qrBridgeMachineId});
+      else throw e;
+    }
     qrBridgeLastEventId=id;
     qrBridgeCurrentEventId='';
-    setQrBridgeStatus('Đã lưu ứng viên. Đang tiếp tục nhận lượt quét tiếp theo…',true);
-    setTimeout(pollQrBridge,250);
+    setQrBridgeStatus('Đã lưu ứng viên. Đang nhận lượt quét tiếp theo…',true);
+    setTimeout(()=>pollQrBridge(next),0);
   }catch(err){
     setQrBridgeStatus('Ứng viên đã lưu trên V15 nhưng chưa xác nhận được hàng đợi Google. Vui lòng kiểm tra kết nối trước khi tiếp tục.',true);
     console.error(err);
   }
 }
 document.getElementById('qrBridgeStop').addEventListener('click',stopQrBridge);
+document.getElementById('qrBridgeSkip').addEventListener('click',skipQrBridgeCurrent);
+(function initMode(){
+  const old=localStorage.getItem('v15_auto_commit');
+  let m=localStorage.getItem('v15_mode');
+  if(m!=='auto'&&m!=='manual')m=(old==='0')?'manual':'auto';
+  document.getElementById(m==='auto'?'modeAuto':'modeManual').checked=true;
+  ['modeManual','modeAuto'].forEach(id=>document.getElementById(id).addEventListener('change',()=>{
+    localStorage.setItem('v15_mode',getMode());
+    setQrBridgeStatus('Đã chuyển sang chế độ '+(getMode()==='auto'?'TỰ ĐỘNG':'THỦ CÔNG')+'.',qrBridgeActive);
+    // Đang có lượt chờ xử lý tay mà chuyển sang TỰ ĐỘNG → thử ghi luôn.
+    if(getMode()==='auto'&&qrBridgeCurrentEventId&&currentReconcile)autoCommitIfSafe(currentReconcile.cccd);
+  }));
+})();
 setQrBridgeStatus('Đang kiểm tra kết nối Google Sheets...',true);
 qrBridgeCall('info').then(info=>{
   if(!info || info.ok!==true || !info.bridgeReady){
@@ -1001,7 +1150,7 @@ qrBridgeCall('info').then(info=>{
   const counts=info.queueCounts||{};
   const pending=Number(counts.PENDING||0), processing=Number(counts.PROCESSING||0);
   setQrBridgeStatus('Đã kết nối đúng Google Sheets ...'+(info.spreadsheetIdSuffix||'')+' (API '+(info.version||'')+'). Hàng đợi '+(info.queueSheet||'')+': '+pending+' chờ, '+processing+' đang được máy V15 giữ. Đang tự động nhận CCCD...',true);
-  qrBridgeTimer=setInterval(pollQrBridge,3000);
+  qrBridgeTimer=setInterval(pollQrBridge,1500);
   pollQrBridge();
 }).catch(err=>{
   setQrBridgeStatus('Không kết nối được Google Sheets: '+(err.message||'lỗi mạng')+'. Kiểm tra URL Apps Script/deployment.',false);
@@ -1038,10 +1187,12 @@ updateAgeWarning();
   }
   input.value = incoming;
   searchCandidate();
+  if (params.get('nguon') !== null) applyReconcile(reconcileChannel(incoming, '', params.get('nguon')));
   document.getElementById('inputCCCD').scrollIntoView({behavior:'smooth', block:'center'});
   // Xóa tham số CCCD khỏi thanh địa chỉ sau khi nhận, tránh lưu lại trong lịch sử URL.
   params.delete('cccd');
   params.delete('from');
+  params.delete('nguon');
   const cleanUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '') + window.location.hash;
   window.history.replaceState({}, document.title, cleanUrl);
 })();
